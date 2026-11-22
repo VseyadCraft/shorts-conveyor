@@ -7,12 +7,12 @@
 
 ## 🚀 Key Highlights
 
-* **Hardware Accelerated Render:** Leverages Apple Silicon's Media Engine via `h264_videotoolbox` — full 1080x1920 60s render takes ~30 seconds.
-* **Precise Kinetic Subtitles:** Uses `edge-tts` with native `WordBoundary` timestamps to cluster words into high-contrast kinetic cards with custom shock-word highlights.
-* **Dynamic Ken Burns Background:** Automatically downloads thematic 4K cinematic scenes, pre-crops to 9:16, and applies alternating smooth zoom/pan animations.
-* **Mastered Multi-Layer Audio:** Combines neural voiceover, signature low-end infrabass hook riser, dynamic background horror/ambient drone, and synchronized sound effects with zero audio clipping (`amix` + `compand`).
-* **Multi-Part Story Engine:** Supports cliffhanger episodic serials (`ЧАСТЬ 1`, `ЧАСТЬ 2`, ...) with animated glowing live status badges.
-* **Zero Resource Leakage:** Intermediate uncompressed RGBA/QTRLE layers and raw audio stems are automatically cleaned up post-render.
+* **TikTok / Reels / Shorts Safe-Zone RosPlat Banner (`rosplat` mode by default):** Automatically trims transparent margins on `assets/rosplat_banner.png` and places it cleanly in the Top Safe Zone (`x=54..1026`, `y=248..446`) for the entire video, above the fire intro flash.
+* **Non-Overlapping UI Hierarchy:** Part badge (`y=466`) and cached kinetic subtitles (`y=720`, auto-shrunk if needed, micro-gaps `<0.12s` bridged, 3-frame fade-in) stay strictly inside the Safe Zone above the right-side UI button notch.
+* **Cinematic Ken Burns + Crossfades:** Uses `LANCZOS` resampling, cosine ease-in-out zoom/pan, and smooth `0.35s` crossfades between downloaded HD scenes (URL-deduplicated per story, offline procedural gradient fallback).
+* **Mastered Multi-Layer Audio:** Combines neural `edge-tts` voiceover, hook riser, looping ambient drone, and optional Stitch sound (`stitch` mode only) with `amix normalize=0` + `alimiter` so loudness never drops.
+* **Hardware Accelerated Render:** Leverages Apple Silicon's Media Engine via `h264_videotoolbox`.
+* **Zero Resource Leakage:** Intermediate streams and logs are cleaned up in a `finally` block while keeping cached scene images.
 
 ---
 
@@ -26,17 +26,18 @@
              ┌──────────────────────────┼──────────────────────────┐
              ▼                          ▼                          ▼
      [TTS Voiceover]             [Asset Pipeline]          [Kinetic Subtitles]
-  edge-tts WordBoundary       Bing 4K Scraper + Fallback   Word Clustering & Boxes
+  edge-tts WordBoundary      Bing HD Scraper + Dedupe     Cached RGBA + Fade-in
              │                          │                          │
              ▼                          ▼                          ▼
-     Master Audio Mix           Ken Burns Background        RGBA QTRLE Overlay
-  (Compand + Hook Riser)      (h264_videotoolbox 9Mbps)            │
+   Master Audio Mix         Ken Burns (LANCZOS + Blend)    Safe-Zone Badges/Subs
+(normalize=0 + alimiter)     (h264_videotoolbox 9Mbps)     (y=466 / y_center=720)
              │                          │                          │
              └──────────────────────────┼──────────────────────────┘
                                         │
                                         ▼
                          ┌─────────────────────────────┐
                          │   Final Composite & Render  │
+                         │   + Top Safe Zone Banner    │
                          │   1080x1920 @ 30fps (H.264) │
                          └──────────────┬──────────────┘
                                         │
@@ -52,25 +53,23 @@
 
 ### Prerequisites
 * macOS with Apple Silicon (M1/M2/M3/M4) recommended.
-* FFmpeg with `videotoolbox` support:
-  ```bash
-  brew install ffmpeg
-  ```
+* FFmpeg with `videotoolbox` support (`brew install ffmpeg`).
 
-### Quickstart
-1. Clone the repository:
-   ```bash
-   git clone git@github.com:VseyadCraft/shorts-conveyor.git
-   cd shorts-conveyor
-   ```
-2. Install Python dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
-3. Run the conveyor with a story script:
-   ```bash
-   python3 conveyor.py stories/sample_story.json
-   ```
+### CLI Usage
+```bash
+# Default (RosPlat banner in Top Safe Zone, biribro queue)
+/Users/tim/youtube-uploader/venv/bin/python3 conveyor.py stories/kola_borehole.json
+
+# Custom banner / channel / Safe Zone debug overlay
+/Users/tim/youtube-uploader/venv/bin/python3 conveyor.py stories/kola_borehole.json \
+  --banner-mode rosplat \
+  --banner assets/rosplat_banner.png \
+  --channel biribro \
+  --debug-safe-zone
+
+# Legacy Stitch banner mode or no banner / no queue copy
+python3 conveyor.py stories/kola_borehole.json --banner-mode stitch --channel none
+```
 
 ---
 
@@ -80,8 +79,7 @@
 shorts-conveyor/
 ├── conveyor.py           # Core production engine
 ├── requirements.txt      # Python dependencies
-├── assets/               # Audio hooks, fire overlays, banners
-│   └── fallback/         # Emergency offline visual assets
+├── assets/               # Audio hooks, fire overlays, RosPlat banner & safe zone mask
 ├── stories/              # JSON-based episode & series definitions
 └── output/               # Rendered production videos & metadata
 ```
