@@ -439,7 +439,7 @@ def generate_video(story, banner_mode=None, banner_path=None, channel="biribro",
             "СМОТРИ", "ЧАСТЬ", "ТАЙНА", "ЧЕЛОВЕЧЕСТВА", "АД", "МОНСТР"
         ]
 
-        badge_y0 = 466 if active_banner_mode == "rosplat" else 256
+        badge_y0 = 438 if active_banner_mode == "rosplat" else 256
         badge_layer = build_part_badge_overlay(
             story.get("part"), story.get("series_name", "ТАЙНЫ"), font_sub_path, badge_y0
         )
