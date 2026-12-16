@@ -19,7 +19,7 @@ import textwrap
 import time
 from PIL import Image, ImageDraw, ImageFont
 
-BASE_DIR = "/Users/tim/shorts-conveyor"
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ASSETS_DIR = os.path.join(BASE_DIR, "assets")
 OUTPUT_DIR = os.path.join(BASE_DIR, "output")
 TEMP_CACHE = "/tmp/conveyor_cache"
@@ -32,15 +32,12 @@ SAFE_BANNER_Y = 248
 SUBTITLE_Y_CENTER = 720
 CROSSFADE_SEC = 0.35
 
+UPLOADER_DIR = os.path.expanduser(os.environ.get("YOUTUBE_UPLOADER_DIR") or "~/youtube-uploader")
 CHANNEL_QUEUES = {
-    "biribro": os.path.expanduser("~/youtube-uploader/channels/biribro/pending"),
-    "ai_series": os.path.expanduser("~/youtube-uploader/channels/ai_series/pending"),
-    "blwsmex": os.path.expanduser("~/youtube-uploader/pending"),
+    "biribro": os.path.join(UPLOADER_DIR, "channels", "biribro", "pending"),
+    "ai_series": os.path.join(UPLOADER_DIR, "channels", "ai_series", "pending"),
+    "blwsmex": os.path.join(UPLOADER_DIR, "pending"),
 }
-
-os.makedirs(ASSETS_DIR, exist_ok=True)
-os.makedirs(OUTPUT_DIR, exist_ok=True)
-os.makedirs(TEMP_CACHE, exist_ok=True)
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -298,11 +295,51 @@ def wait_and_check_ffmpeg(proc, log_fh, log_path, step_label):
         raise RuntimeError(f"FFmpeg failed in {step_label} (exit {ret}):\n{tail}")
 
 
+class RenderPreflightError(ValueError):
+    pass
+
+
+def preflight_render(story, banner_mode, banner_path, channel, debug_safe_zone):
+    active_banner_mode = banner_mode or story.get("banner_mode") or "rosplat"
+    active_banner_path = banner_path or os.path.join(ASSETS_DIR, "rosplat_banner.png")
+    required = [os.path.join(ASSETS_DIR, name) for name in (
+        "signature_hook_mastered.wav", "horror_bg.mp3", "fire.ogv"
+    )]
+    if active_banner_mode == "rosplat":
+        required.append(active_banner_path)
+    elif active_banner_mode == "stitch":
+        required.append(os.path.join(ASSETS_DIR, "stitch_banner.mp4"))
+    elif active_banner_mode != "none":
+        raise RenderPreflightError(f"Unknown banner mode: {active_banner_mode!r}")
+    if debug_safe_zone:
+        required.append(os.path.join(ASSETS_DIR, "safe_zones_mask.jpg"))
+
+    problems = []
+    for path in required:
+        if not os.path.isfile(path) or not os.access(path, os.R_OK):
+            problems.append(f"Missing or unreadable media asset: {path}")
+
+    queue_dir = None
+    if channel != "none":
+        queue_dir = CHANNEL_QUEUES.get(channel)
+        if not queue_dir or not os.path.isdir(queue_dir) or not os.access(queue_dir, os.W_OK | os.X_OK):
+            problems.append(
+                f"Upload queue unavailable for {channel}: {queue_dir or '(unknown channel)'}. "
+                "Set up the uploader queue or pass --channel none to render locally."
+            )
+
+    if problems:
+        raise RenderPreflightError("\n".join(problems))
+    return active_banner_mode, active_banner_path, queue_dir
+
+
 def generate_video(story, banner_mode=None, banner_path=None, channel="biribro", debug_safe_zone=False):
     """Render one vertical Short from a story dict with RosPlat Safe Zone banner placement."""
     story_id = story["id"]
-    active_banner_mode = banner_mode or story.get("banner_mode") or "rosplat"
-    active_banner_path = banner_path or os.path.join(ASSETS_DIR, "rosplat_banner.png")
+    active_banner_mode, active_banner_path, queue_dir = preflight_render(
+        story, banner_mode, banner_path, channel, debug_safe_zone
+    )
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
 
     print("\n=======================================================")
     print(f"🚀 CONVEYOR: [{story_id}] | banner_mode={active_banner_mode} | channel={channel}")
@@ -626,14 +663,13 @@ def generate_video(story, banner_mode=None, banner_path=None, channel="biribro",
         with open(meta_path, "w", encoding="utf-8") as f_meta:
             json.dump(meta, f_meta, ensure_ascii=False, indent=2)
 
-        if channel != "none":
-            queue_dir = CHANNEL_QUEUES.get(channel)
-            if queue_dir and os.path.exists(queue_dir):
-                dest_vid = os.path.join(queue_dir, f"{story_id}.mp4")
-                dest_json = os.path.join(queue_dir, f"{story_id}.json")
-                shutil.copy2(output_mp4, dest_vid)
-                shutil.copy2(meta_path, dest_json)
-                print(f"📦 Скопировано в очередь канала {channel}: {dest_vid}")
+        if queue_dir is not None:
+            dest_vid = os.path.join(queue_dir, f"{story_id}.mp4")
+            dest_json = os.path.join(queue_dir, f"{story_id}.json")
+            # Write metadata first so the uploader does not see a video with no sidecar.
+            shutil.copy2(meta_path, dest_json)
+            shutil.copy2(output_mp4, dest_vid)
+            print(f"📦 Скопировано в очередь канала {channel}: {dest_vid}")
 
         print(f"\n🎉 DONE! Finished video rendered to: {output_mp4}")
         return output_mp4
@@ -659,21 +695,30 @@ def main():
                     help="В чью очередь YouTube копировать результат (по умолчанию: biribro)")
     ap.add_argument("--debug-safe-zone", action="store_true",
                     help="Наложить маску Safe Zones поверх кадра для визуальной проверки")
+    ap.add_argument("--check-only", action="store_true",
+                    help="Check required media files and queue without rendering or uploading")
     args = ap.parse_args()
 
     with open(args.story_file, "r", encoding="utf-8") as f:
         data = json.load(f)
 
     stories = data if isinstance(data, list) else [data]
-    for item in stories:
-        generate_video(
-            item,
-            banner_mode=args.banner_mode,
-            banner_path=args.banner,
-            channel=args.channel,
-            debug_safe_zone=args.debug_safe_zone,
-        )
+    options = dict(banner_mode=args.banner_mode, banner_path=args.banner,
+                   channel=args.channel, debug_safe_zone=args.debug_safe_zone)
+    try:
+        # Validate all stories before the first render starts.
+        for item in stories:
+            preflight_render(item, **options)
+        if args.check_only:
+            print("Preflight passed: required media and selected queue are available.")
+            return 0
+        for item in stories:
+            generate_video(item, **options)
+    except (RenderPreflightError, OSError) as exc:
+        print(f"Conveyor stopped: {exc}", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

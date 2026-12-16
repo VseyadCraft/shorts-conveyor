@@ -55,19 +55,31 @@
 * macOS with Apple Silicon (M1/M2/M3/M4) recommended.
 * FFmpeg with `videotoolbox` support (`brew install ffmpeg`).
 
-### CLI Usage
+### Assets and offline preflight
+
+The Git checkout does **not** contain the source audio/video. Restore these files from your own backup to `assets/` before rendering:
+
+- Required in every mode: `signature_hook_mastered.wav`, `horror_bg.mp3`, `fire.ogv`.
+- Default RosPlat mode: `rosplat_banner.png` (included), or a PNG selected with `--banner`.
+- Stitch mode: `stitch_banner.mp4`.
+- With `--debug-safe-zone`: `safe_zones_mask.jpg`.
+
+Keep a separate private backup of the media. Do not commit files you do not have permission to publish. The uploader queue must already exist for a selected channel. It is under `~/youtube-uploader` by default; set `YOUTUBE_UPLOADER_DIR` to point to a different copy. Use `--channel none` for render-only mode.
+
+### CLI usage
+
 ```bash
-# Default (RosPlat banner in Top Safe Zone, biribro queue)
-/Users/tim/youtube-uploader/venv/bin/python3 conveyor.py stories/kola_borehole.json
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install -r requirements.txt
 
-# Custom banner / channel / Safe Zone debug overlay
-/Users/tim/youtube-uploader/venv/bin/python3 conveyor.py stories/kola_borehole.json \
-  --banner-mode rosplat \
-  --banner assets/rosplat_banner.png \
-  --channel biribro \
-  --debug-safe-zone
+# Check local files without TTS, downloads, rendering or queue writes
+python3 conveyor.py stories/kola_borehole.json --check-only --channel none
 
-# Legacy Stitch banner mode or no banner / no queue copy
+# Default: render with RosPlat banner and copy into biribro queue
+python3 conveyor.py stories/kola_borehole.json
+
+# Render locally with the Stitch banner and do not enqueue
 python3 conveyor.py stories/kola_borehole.json --banner-mode stitch --channel none
 ```
 
